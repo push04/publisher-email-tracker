@@ -29,7 +29,20 @@ def init_db():
     conn.close()
 
 
-def log_open(tracking_id, ip, ua, referrer):
+def get_client_ip():
+    xff = request.headers.get("X-Forwarded-For", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    xri = request.headers.get("X-Real-IP", "")
+    if xri:
+        return xri.strip()
+    cf = request.headers.get("CF-Connecting-IP", "")
+    if cf:
+        return cf.strip()
+    return request.remote_addr or "unknown"
+
+
+def log_open(tracking_id):
     info = lookup_tracking_id(tracking_id)
     email = info.get("email", "unknown") if info else "unknown"
     recipient = info.get("recipient", "unknown") if info else "unknown"
@@ -41,9 +54,9 @@ def log_open(tracking_id, ip, ua, referrer):
             email,
             recipient,
             datetime.utcnow().isoformat(),
-            ip,
-            ua,
-            referrer,
+            get_client_ip(),
+            request.headers.get("User-Agent", ""),
+            request.headers.get("Referer", ""),
         ),
     )
     conn.commit()
@@ -61,12 +74,7 @@ def lookup_tracking_id(tid):
 @app.route("/track/<tracking_id>.png")
 @app.route("/track/<tracking_id>.gif")
 def track(tracking_id):
-    log_open(
-        tracking_id,
-        request.headers.get("X-Forwarded-For", request.remote_addr or ""),
-        request.headers.get("User-Agent", ""),
-        request.headers.get("Referer", ""),
-    )
+    log_open(tracking_id)
     resp = send_file(PIXEL, mimetype="image/gif")
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     resp.headers["Pragma"] = "no-cache"
@@ -105,6 +113,20 @@ def stats_json():
             for r in rows
         ]
     )
+
+
+@app.route("/debug/headers")
+def debug_headers():
+    headers = dict(request.headers)
+    info = {
+        "remote_addr": request.remote_addr,
+        "access_route": list(request.access_route),
+        "headers": {k: v for k, v in sorted(headers.items())},
+        "x_forwarded_for": request.headers.get("X-Forwarded-For", "NOT SET"),
+        "x_real_ip": request.headers.get("X-Real-IP", "NOT SET"),
+        "cf_connecting_ip": request.headers.get("CF-Connecting-IP", "NOT SET"),
+    }
+    return jsonify(info)
 
 
 @app.route("/")
